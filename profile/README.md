@@ -1,46 +1,37 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/smgglrs-ai/navra/main/assets/logo/logo-192.png" alt="smgglrs ai" width="96" />
-</p>
-
-<h3 align="center">smgglrs ai</h3>
-
-<p align="center">
-  Infrastructure for trustworthy AI agents
-</p>
+<p align="center"><strong>smgglrs ai</strong></p>
+<p align="center">Verified Rust systems software — from silicon to agents.</p>
+<p align="center">Every trust boundary is either open Rust with machine-checked proofs,<br/>or explicitly trusted and validated differentially.</p>
 
 ---
 
-We build open-source security and orchestration tools for the
-[MCP](https://modelcontextprotocol.io/) ecosystem. Our focus is
-gateway-enforced security — authentication, access control,
-content safety, and audit — so that AI agents can be trusted with
-real-world tools.
+We build an AI stack the way systems software should be built:
 
-### navra
+```
+agents             navra    — secure MCP gateway, IFC-enforced
+serving            tempura  — bit-replayable LLM inference engine
+training           dashi    — bit-reproducible training rig
+GPU toolchain      cuda-oxide → the Nova play (open Rust GPU stack)
+device drivers     zeolite (Intel NPU) / nova (NVIDIA)
+operating system   synthos  — formally-verified microkernel
+firmware + silicon          — the trusted base
+```
 
-Our flagship project. A secure MCP gateway daemon for Linux that
-sits between AI agents and local resources.
+**Determinism is the product**: same input + seed = bit-identical result —
+a training run, a forward pass, a served token, a compiled blob, a booted
+OS. Every observation is a fact about the artifact, not the run.
 
-- 22-crate Rust workspace
-- Deny-wins ACLs with path canonicalization
-- Information Flow Control with Bell-LaPadula verification
-- In-process ML safety filters (ONNX, no GPU required)
-- 138 Kani proofs, 6 TLA+ specs, OWASP ASI 10/10
-- Multi-agent flows with IFC-gated mesh communication
+| | |
+|---|---|
+| [tempura](https://github.com/smgglrs-ai/tempura) | LLM inference engine + server — the verified-native llama.cpp / vllm alternative |
+| [dashi](https://github.com/smgglrs-ai/dashi) | deterministic training rig for interpretability research |
+| [zeolite](https://github.com/smgglrs-ai/zeolite) | Intel NPU stack — byte-identical Rust compiler + Level Zero driver |
+| [navra](https://github.com/smgglrs-ai/navra) | secure agentic AI framework — gateway, agent SDK, flow engine |
+| [synthos](https://github.com/smgglrs-ai/synthos) | formally-verified microkernel OS — capabilities, IFC, verified drivers |
+| [org](https://github.com/smgglrs-ai/org) | roadmap, publications, lab docs — the institutional channel |
 
-**[Repository](https://github.com/smgglrs-ai/navra)** ·
-**[Documentation](https://github.com/smgglrs-ai/navra/blob/main/CONFIG.md)** ·
-**[Why navra?](https://github.com/smgglrs-ai/navra/blob/main/WHY-NAVRA.md)**
-
-### Research
-
-We publish peer-reviewed research on AI agent security:
-
-- [Gateway-enforced IFC for AI agents](https://github.com/smgglrs-ai/navra/blob/main/docs/papers/security-gateway.md) — 138 Kani proofs, adversarial evaluation
-- [Formal verification artifacts](https://github.com/smgglrs-ai/navra/blob/main/formal/PROOF_MAP.md) — TLA+ to Rust traceability
+Roadmap: [the Smgglrs AI stack roadmap](https://github.com/smgglrs-ai/org/blob/main/roadmap/stack-roadmap.md) ·
+[The Nova play: toward a 100% Rust GPU stack](https://github.com/smgglrs-ai/org/blob/main/roadmap/rust-gpu-stack-nova-play.md)
 
 ---
 
-<p align="center">
-  Apache-2.0 · Built in Rust
-</p>
+<p align="center">Built in Rust · proofs alongside production code · per-project licenses in their repositories</p>
