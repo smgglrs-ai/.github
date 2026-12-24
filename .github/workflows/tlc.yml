@@ -1,0 +1,214 @@
+# TLC model checking (reusable) — closes the manual-TLC vacuous-pass gap.
+#
+# Generalized from synthos's verification.yml tla-verification job (the only
+# repo running TLC in CI today); tempura and dashi hold TLA+ specs that are
+# checked MANUALLY, so those specs currently have NO gate at all — a spec
+# that no longer verifies fails no CI run. This workflow runs them.
+#
+# Two run-set modes:
+#   manifest (configs input non-empty): explicit JSON array of
+#     "Module:Cfg" pairs, e.g. ["KvTransfer:KvTransferLiveness"].
+#     For repos whose variant configs pair with a BASE .tla (tempura's
+#     KvTransferLiveness.cfg -> KvTransfer.tla, dashi's DpStepN3.cfg ->
+#     DpStep.tla) and for repos with deliberately-broken non-vacuity
+#     companions on disk (dashi's DpStepBroken/Lossy/Stutter) that must
+#     stay OUT of the gate.
+#   auto (configs == []): self-maintaining enumeration — every *.cfg in
+#     spec-dir runs against its sibling <stem>.tla unless its name ends
+#     with a declared skip-suffix. A NEW cfg with a sibling .tla is picked
+#     up automatically; it cannot be silently skipped.
+#
+# FAIL-CLOSED contract (a silent skip is worse than a failure):
+#   - zero runnable configs                -> hard fail (vacuous pass refused)
+#   - manifest entry with missing files    -> hard fail (no silent skip)
+#   - auto mode: cfg without a sibling .tla and without a declared
+#     skip-suffix                          -> hard fail (synthos silently
+#     skipped these; declaring them in skip-suffixes is the loud opt-out)
+#   - invalid configs JSON                 -> hard fail
+#   - a TLC run exiting nonzero            -> failure (pipefail: the log tee
+#     cannot swallow TLC's exit status)
+#   - "Error:" anywhere in a run's log     -> failure even if TLC exited 0
+#   - a run whose log lacks "Model checking completed" -> failure (a
+#     crashed/killed run must not read as green)
+#
+# Adoption (caller repo .github/workflows/tlc.yml):
+#   jobs:
+#     tlc:
+#       uses: smgglrs-ai/.github/.github/workflows/tlc.yml@v1
+#       with:
+#         spec-dir: tla
+#         configs: '["KvTransfer:KvTransfer", "KvTransfer:KvTransferLiveness"]'
+# See the repo README for the tempura/dashi/synthos-shaped examples.
+
+name: TLC Model Checking
+
+on:
+  workflow_call:
+    inputs:
+      spec-dir:
+        description: "Directory holding the .tla/.cfg files (relative to the caller repo root)"
+        required: true
+        type: string
+      configs:
+        description: 'JSON array of "Module:Cfg" pairs to run, e.g. ["KvTransfer:KvTransferLiveness"]. Empty = auto-enumerate every *.cfg with a sibling <stem>.tla, minus skip-suffixes.'
+        required: false
+        type: string
+        default: "[]"
+      skip-suffixes:
+        description: "Comma-separated cfg-name suffixes excluded from auto-enumeration (variant configs, e.g. '-large,-balanced,-fast,-minimal')"
+        required: false
+        type: string
+        default: "-large,-balanced,-fast,-minimal"
+      tla-tools-version:
+        description: "tla2tools.jar release tag to pin"
+        required: false
+        type: string
+        default: "1.8.0"
+      workers:
+        description: "TLC worker count (TLC -workers)"
+        required: false
+        type: string
+        default: "auto"
+      timeout-minutes:
+        description: "Job timeout"
+        required: false
+        type: number
+        default: 60
+
+jobs:
+  tlc:
+    name: TLC (${{ inputs.spec-dir }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.spec-dir }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install TLA+ tools
+        run: |
+          mkdir -p ~/.local/share/tlaplus
+          wget -q "https://github.com/tlaplus/tlaplus/releases/download/v${{ inputs.tla-tools-version }}/tla2tools.jar" \
+            -O ~/.local/share/tlaplus/tla2tools.jar
+          mkdir -p ~/.local/bin
+          cat > ~/.local/bin/tlc << 'SCRIPT'
+          #!/bin/bash
+          java -XX:+UseParallelGC -cp ~/.local/share/tlaplus/tla2tools.jar tlc2.TLC "$@"
+          SCRIPT
+          chmod +x ~/.local/bin/tlc
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Resolve the run set (fail-closed)
+        id: resolve
+        env:
+          CONFIGS: ${{ inputs.configs }}
+          SKIP_SUFFIXES: ${{ inputs.skip-suffixes }}
+        run: |
+          python3 - <<'EOF'
+          import glob, json, os, sys
+
+          cfg_input = (os.environ.get("CONFIGS") or "").strip() or "[]"
+          skip_suffixes = [
+              s.strip() for s in (os.environ.get("SKIP_SUFFIXES") or "").split(",") if s.strip()
+          ]
+          try:
+              configs = json.loads(cfg_input)
+          except json.JSONDecodeError as e:
+              sys.exit(f"resolve: configs input is not valid JSON: {e}")
+          if not isinstance(configs, list) or not all(
+              isinstance(e, str) and ":" in e for e in configs
+          ):
+              sys.exit('resolve: configs must be a JSON array of "Module:Cfg" strings')
+
+          runs = []
+          if configs:
+              # Manifest mode: run exactly what is listed; anything missing
+              # is a hard failure, never a silent skip.
+              for entry in configs:
+                  module, cfg = entry.split(":", 1)
+                  tla, cfgfile = f"{module}.tla", f"{cfg}.cfg"
+                  if not (os.path.isfile(tla) and os.path.isfile(cfgfile)):
+                      sys.exit(
+                          f"resolve: manifest entry {entry!r} is missing {tla} or {cfgfile} "
+                          f"in the spec dir -- refusing to skip silently"
+                      )
+                  runs.append(f"{tla}:{cfgfile}")
+          else:
+              # Auto mode: self-maintaining enumeration. A cfg without a
+              # sibling .tla is a variant config (run against a base spec
+              # via the manifest) or a mistake -- both must be LOUD.
+              skipped = []
+              undeclared = []
+              for cfgfile in sorted(glob.glob("*.cfg")):
+                  stem = cfgfile[:-4]
+                  if any(stem.endswith(suf) for suf in skip_suffixes):
+                      skipped.append(f"{cfgfile} (declared skip-suffix)")
+                      continue
+                  if not os.path.isfile(f"{stem}.tla"):
+                      undeclared.append(cfgfile)
+                      continue
+                  runs.append(f"{stem}.tla:{cfgfile}")
+              for s in skipped:
+                  print(f"SKIPPED (auto-enumeration, declared): {s}")
+              if undeclared:
+                  sys.exit(
+                      "resolve: .cfg files without a sibling .tla and without a declared "
+                      f"skip-suffix: {undeclared} -- either add the suffix to skip-suffixes "
+                      "or run them via an explicit configs manifest (variant configs pair "
+                      "with a base .tla)"
+                  )
+          if not runs:
+              sys.exit("resolve: zero runnable configs -- refusing to pass vacuously")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("runs=" + " ".join(runs) + "\n")
+          print(f"{len(runs)} TLC runs:")
+          for r in runs:
+              print("  " + r.replace(":", " with "))
+          EOF
+
+      - name: Verify all TLA+ specifications
+        env:
+          RUNS: ${{ steps.resolve.outputs.runs }}
+          TLC_WORKERS: ${{ inputs.workers }}
+        run: |
+          set -o pipefail
+          FAILED=0
+          CHECKED=0
+          RESULTS="${GITHUB_WORKSPACE}/tlc-results"
+          mkdir -p "$RESULTS"
+          for pair in $RUNS; do
+            tla="${pair%%:*}"
+            cfg="${pair##*:}"
+            name="${cfg%.cfg}"
+            log="$RESULTS/${name}-output.log"
+            echo "::group::$name"
+            if tlc -workers "$TLC_WORKERS" "$tla" -config "$cfg" 2>&1 | tee "$log"; then
+              if grep -q "Error:" "$log"; then
+                echo "::error::$name FAILED (Error: in output)"
+                FAILED=$((FAILED + 1))
+              elif ! grep -q "Model checking completed" "$log"; then
+                echo "::error::$name produced no 'Model checking completed' line -- the run died before finishing"
+                FAILED=$((FAILED + 1))
+              else
+                CHECKED=$((CHECKED + 1))
+              fi
+            else
+              echo "::error::$name FAILED (exit code $?)"
+              FAILED=$((FAILED + 1))
+            fi
+            echo "::endgroup::"
+          done
+          echo "Checked $CHECKED specs, $FAILED failures"
+          if [ "$FAILED" -gt 0 ]; then
+            exit 1
+          fi
+
+      - name: Upload TLC results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tlc-verification-results
+          path: tlc-results/
