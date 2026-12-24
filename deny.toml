@@ -1,0 +1,87 @@
+# Shared cargo-deny policy for smgglrs-ai repositories.
+#
+# Source: generalized from noren's deny.toml (the only cargo-deny consumer
+# before this repo existed). This is the DEFAULT the cargo-deny reusable
+# workflow (.github/workflows/cargo-deny.yml) uses when the caller does not
+# pass a `config` input. ADOPTION-PENDING: no repo consumes it yet.
+#
+# Policy: no vulnerability (RUSTSEC "vulnerability" / "unsound" with a fix
+# available) may be ignored. Ignoring a vulnerability requires removing the
+# entry and fixing the dependency instead. The shared default therefore
+# ships an EMPTY advisory ignore list. A repo whose locked tree carries
+# unmaintained-crate advisories (noren's ratatui/serde_yaml/chrono chains)
+# copies this file in-tree, extends `ignore` with one tracked, commented
+# entry per advisory, and calls the workflow with `config: deny.toml` --
+# every exception is then a deliberate, reviewable, per-repo decision.
+
+[licenses]
+version = 2
+# The allowlist covers the permissive license expressions present across
+# the org's locked dependency trees (baseline verified against noren's
+# tree with `cargo deny list`, 2026-11-18). Everything in it is
+# permissive; there are no GPL/AGPL/EPL obligations. Notes on the
+# less-common entries (from noren, applying org-wide):
+# - LGPL-2.1-or-later appears only as one OR-alternative in r-efi
+#   ("MIT OR Apache-2.0 OR LGPL-2.1-or-later"), which is satisfied by
+#   the MIT/Apache-2.0 entries, so LGPL itself is NOT allowed.
+# - CDLA-Permissive-2.0 covers the webpki-root-certs/webpki-roots
+#   certificate bundles (Mozilla root store data).
+# - Unlicense entries are all "Unlicense OR MIT" dual-licensed crates.
+# - Unicode-3.0 covers the ICU4X family and unicode-ident data tables.
+# When adding a dependency that introduces a new license, extend this
+# list deliberately in the same commit — never blanket-add.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD-1-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+]
+# Unpublished crates. Note: this exempts ANY crate with no license field
+# that cargo-deny considers unpublished (`publish = false`, unpublished
+# version, or path-only source) — not just workspace-internal crates.
+# Containment: the [sources] section denies unknown registries and git
+# sources, so an unpublished crate reaching this exemption must come from
+# the local workspace or crates.io-published metadata, not an arbitrary
+# source.
+private = { ignore = true }
+confidence-threshold = 0.93
+
+[bans]
+# Disallow multiple versions of the same crate unless deliberately
+# duplicated (some duplication is locked in by the ort/tokio stacks).
+multiple-versions = "warn"
+# The workspace convention is versionless `path = "../..."` deps between
+# crates, which cargo-deny counts as wildcards. Every external dependency
+# is version-resolved via Cargo.lock, so wildcards here are only
+# intra-workspace path deps; external wildcards are DENIED.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+# Only crates.io and our own path/git workspace deps are allowed.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[advisories]
+version = 2
+yanked = "deny"
+
+# EMPTY BY POLICY. Per-repo tracked exceptions (unmaintained-crate
+# advisories with recorded reasons — see noren's deny.toml for the format)
+# belong in the consuming repo's own deny.toml, passed via the reusable
+# workflow's `config` input. Never blanket-add here.
+ignore = []

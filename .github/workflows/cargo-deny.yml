@@ -1,0 +1,97 @@
+# cargo-deny supply-chain gate (reusable).
+#
+# Generalized from noren's ci.yml `deny` job (the only cargo-deny consumer
+# before this repo existed): the EmbarkStudios action pinned by commit SHA,
+# checking all four sections -- advisories, bans, licenses, sources.
+#
+# The CONFIG comes from either:
+#   - `config` input: path to a deny.toml in the CALLER repo (consumers
+#     with tracked advisory exceptions copy the shared default and extend
+#     its ignore list in-tree), or
+#   - the SHARED DEFAULT (config input empty): deny.toml at this repo's
+#     root, checked out at the SAME REF the caller referenced (github.
+#     action_ref), so a SHA-pinned call is exactly reproducible.
+#
+# FAIL-CLOSED contract:
+#   - an explicit config input that does not exist -> hard fail
+#   - any advisory/ban/license/source violation    -> cargo-deny exits
+#     nonzero -> job fails. There is no soft mode: the shared default
+#     ships an EMPTY advisory ignore list (no vulnerability may be
+#     ignored; exceptions are per-repo, deliberate, in-tree decisions).
+#
+# Adoption (caller repo .github/workflows/deny.yml):
+#   jobs:
+#     deny:
+#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v1
+#       # optional: config: deny.toml  (your own policy file)
+
+name: cargo-deny Supply-Chain Gate
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: "cargo-deny subcommand line (noren's form: 'check advisories bans licenses sources')"
+        required: false
+        type: string
+        default: "check advisories bans licenses sources"
+      config:
+        description: "Path to a deny.toml in the caller repo. Empty = the shared default policy from this repository (deny.toml at its root)."
+        required: false
+        type: string
+        default: ""
+      arguments:
+        description: "Extra cargo-deny arguments placed before the command (default matches the action's --all-features)"
+        required: false
+        type: string
+        default: "--all-features"
+      manifest-path:
+        description: "Repo-root-relative path to the Cargo manifest to check"
+        required: false
+        type: string
+        default: "./Cargo.toml"
+
+jobs:
+  deny:
+    name: cargo-deny (${{ inputs.command }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve deny config (caller override vs shared default)
+        id: config
+        run: |
+          if [ -n "${{ inputs.config }}" ]; then
+            CFG="${{ inputs.config }}"
+            if [ ! -f "$CFG" ]; then
+              echo "::error::config input '$CFG' does not exist in the caller repo"
+              exit 1
+            fi
+            echo "path=$CFG" >> "$GITHUB_OUTPUT"
+            echo "using caller config: $CFG"
+          else
+            echo "path=${{ github.workspace }}/dotgithub/deny.toml" >> "$GITHUB_OUTPUT"
+            echo "using shared default policy (smgglrs-ai/.github@${{ github.action_ref || 'default branch' }})"
+          fi
+
+      - name: Checkout shared default policy
+        if: inputs.config == ''
+        uses: actions/checkout@v4
+        with:
+          repository: smgglrs-ai/.github
+          ref: ${{ github.action_ref }}
+          path: dotgithub
+          fetch-depth: 1
+
+      - name: Check advisories, bans, licenses, sources
+        # Pinned to release v2.1.2 by commit SHA (noren's pin). All four
+        # sections of the deny config are checked: advisories (tracked,
+        # commented ignores are the sole exceptions), bans, licenses,
+        # sources.
+        uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9 # v2.1.2
+        with:
+          command: ${{ inputs.command }}
+          arguments: ${{ inputs.arguments }} --config ${{ steps.config.outputs.path }}
+          manifest-path: ${{ inputs.manifest-path }}
