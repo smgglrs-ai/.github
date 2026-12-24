@@ -1,0 +1,99 @@
+# Zola docs build + GitHub Pages deploy (reusable).
+#
+# Generalized from the near-identical pages.yml in tempura, zeolite and
+# dashi (~40-line duplicates; they differ only in Zola version pinning,
+# docs dir and whether the theme rides a submodule). Carries their exact
+# semantics: pinned Zola tarball install, `zola build` in the docs dir,
+# upload-pages-artifact + deploy-pages with the github-pages environment.
+#
+# FAIL-CLOSED contract: a broken site build fails the job (zola exits
+# nonzero); deploy only runs after build succeeds. There is no skip path:
+# callers gate WHEN this runs (their own `on:` / paths filter), this
+# workflow always builds + deploys when called.
+#
+# CALLER REQUIREMENTS (GitHub Pages is the CALLER's):
+#   - Pages enabled on the caller repo with source "GitHub Actions"
+#   - the github-pages environment
+#   - permissions. GitHub may require the CALLING workflow to also grant
+#     {contents: read, pages: write, id-token: write} (token permissions
+#     cannot exceed what the caller grants). See the repo README.
+#
+# Adoption (caller repo .github/workflows/pages.yml):
+#   on:
+#     push:
+#       branches: [main]
+#       paths: ['docs/**']
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#     pages: write
+#     id-token: write
+#   jobs:
+#     pages:
+#       uses: smgglrs-ai/.github/.github/workflows/zola-pages.yml@v1
+
+name: Zola Pages Deploy
+
+on:
+  workflow_call:
+    inputs:
+      docs-dir:
+        description: "Zola site directory, containing config.toml (tempura/zeolite/dashi all use 'docs')"
+        required: false
+        type: string
+        default: "docs"
+      zola-version:
+        description: "Zola version to install (all three sources pin 0.19.2)"
+        required: false
+        type: string
+        default: "0.19.2"
+      submodules:
+        description: "Checkout submodules recursively (dashi's adidoks theme is a submodule; zeolite has none)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: ${{ inputs.submodules && 'recursive' || 'false' }}
+
+      - name: Install Zola
+        run: |
+          ZOLA_VERSION=${{ inputs.zola-version }}
+          curl -sL "https://github.com/getzola/zola/releases/download/v${ZOLA_VERSION}/zola-v${ZOLA_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C /usr/local/bin
+
+      - name: Build site
+        working-directory: ${{ inputs.docs-dir }}
+        run: zola build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ inputs.docs-dir }}/public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
