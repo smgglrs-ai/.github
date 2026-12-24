@@ -1,0 +1,271 @@
+# Self-maintaining Kani verification matrix (reusable).
+#
+# Generalized from tempura's .github/workflows/kani.yml (the plan-engine
+# pattern) and synthos's verification.yml (kani-verifier pin + lockfile
+# cache). One call verifies ONE cargo package:
+#
+#   plan  : enumerate every #[kani::proof] harness under `harness-dirs` by
+#           grep (cargo kani list cannot run on workspaces that reject
+#           --ignore-global-asm) and emit a singleton-shard matrix.
+#   verify: one matrix job per shard, running `cargo kani --package
+#           <package> <kani-args> --harness ...` per shard member.
+#
+# FAIL-CLOSED contract (a silent skip is worse than a failure):
+#   - empty harness enumeration        -> plan refuses to emit a matrix
+#   - SKIP entry naming a nonexistent harness -> plan fails (prune the table)
+#   - every harness skipped            -> plan refuses to emit a matrix
+#   - invalid skip-harnesses JSON      -> plan fails
+#   - a harness-dir that does not exist-> plan fails
+#   - > 256 runnable harnesses         -> plan fails (GitHub matrix limit;
+#     split the crate set into multiple calls)
+# Coverage is guaranteed by construction: every #[kani::proof] fn found by
+# the grep lands in exactly one shard, so a NEW harness cannot be silently
+# skipped -- it runs unless explicitly listed in `skip-harnesses` with a
+# recorded reason.
+#
+# ONE harness per shard is deliberate (tempura run 217): the gguf/dequant
+# class exceeds 2h per harness on a GH runner, and pairing can stack two
+# slow harnesses past any budget. Wall time stays bounded by the slowest
+# SINGLE harness.
+#
+# Adoption (caller repo .github/workflows/kani.yml):
+#   jobs:
+#     kani-engine:
+#       uses: smgglrs-ai/.github/.github/workflows/kani-matrix.yml@v1
+#       with:
+#         package: tempura-engine
+#         harness-dirs: engine/src
+#         skip-harnesses: '{"harness": "recorded reason"}'
+# See the repo README for full input documentation.
+
+name: Kani Matrix Verification
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: "Cargo package to verify (passed to cargo kani --package)"
+        required: true
+        type: string
+      harness-dirs:
+        description: "Space-separated source dirs the #[kani::proof] grep enumerates (the grep is the source of truth, same source cargo kani compiles)"
+        required: true
+        type: string
+      kani-version:
+        description: "kani-verifier version to pin (0.67.0 = the tempura/synthos CI pin)"
+        required: false
+        type: string
+        default: "0.67.0"
+      kani-args:
+        description: "cargo kani flags (e.g. '-Z unstable-options -Z stubbing --ignore-global-asm' when the crate uses #[kani::stub])"
+        required: false
+        type: string
+        default: "-Z unstable-options --ignore-global-asm"
+      skip-harnesses:
+        description: 'JSON object {"harness_name": "recorded reason"} of harnesses excluded LOUDLY; a new harness is never in this set, so the self-maintaining property holds'
+        required: false
+        type: string
+        default: "{}"
+      timeout-minutes:
+        description: "Per-shard job timeout (tempura uses 300: singleton shards = slowest single harness + compile)"
+        required: false
+        type: number
+        default: 300
+      checkout-path:
+        description: "Checkout path for the caller repo, relative to the workspace root ('.' = workspace root). Set when path-deps expect a sibling layout (tempura: smgglrs-ai/tempura + NVLabs/cuda-oxide)."
+        required: false
+        type: string
+        default: "."
+      submodules:
+        description: "Checkout submodules recursively"
+        required: false
+        type: boolean
+        default: false
+      rust-toolchain:
+        description: "Optional rustup toolchain to install before running (empty = runner default; synthos pins nightly-2026-12-21)"
+        required: false
+        type: string
+        default: ""
+      extra-checkout-repository:
+        description: "Optional second repository checked out as a sibling (e.g. NVLabs/cuda-oxide for tempura's relative path-deps)"
+        required: false
+        type: string
+        default: ""
+      extra-checkout-path:
+        description: "Workspace-root-relative path for the extra checkout (required iff extra-checkout-repository is set)"
+        required: false
+        type: string
+        default: ""
+      cache-target:
+        description: "Also cache the caller's target/ dir (off by default: Kani target dirs are huge and matrix shards thrash the cache)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: kani-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Enumerate and shard harnesses (${{ inputs.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      harness-count: ${{ steps.plan.outputs.harness-count }}
+    steps:
+      - name: Validate inputs
+        run: |
+          if [ -n "${{ inputs.extra-checkout-repository }}" ] && [ -z "${{ inputs.extra-checkout-path }}" ]; then
+            echo "::error::extra-checkout-path is required when extra-checkout-repository is set"
+            exit 1
+          fi
+          if [ -z "${{ inputs.extra-checkout-repository }}" ] && [ -n "${{ inputs.extra-checkout-path }}" ]; then
+            echo "::error::extra-checkout-path is set but extra-checkout-repository is not"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.checkout-path }}
+          submodules: ${{ inputs.submodules && 'recursive' || 'false' }}
+
+      - name: Enumerate and shard harnesses
+        id: plan
+        working-directory: ${{ inputs.checkout-path }}
+        env:
+          HARNESS_DIRS: ${{ inputs.harness-dirs }}
+          SKIP_HARNESSES: ${{ inputs.skip-harnesses }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, re, sys
+
+          harness_dirs = os.environ["HARNESS_DIRS"].split()
+          skip_raw = os.environ["SKIP_HARNESSES"].strip() or "{}"
+          try:
+              skip = json.loads(skip_raw)
+          except json.JSONDecodeError as e:
+              sys.exit(f"plan: skip-harnesses input is not valid JSON: {e}")
+          if not isinstance(skip, dict) or not all(
+              isinstance(k, str) and isinstance(v, str) for k, v in skip.items()
+          ):
+              sys.exit('plan: skip-harnesses must be a JSON object of {"harness_name": "recorded reason"} strings')
+
+          missing = [d for d in harness_dirs if not os.path.isdir(d)]
+          if missing:
+              sys.exit(f"plan: harness-dirs do not exist: {missing} -- refusing to enumerate")
+
+          names = []
+          for d in harness_dirs:
+              for f in sorted(pathlib.Path(d).rglob('*.rs')):
+                  flag = False
+                  for line in f.read_text().splitlines():
+                      if '#[kani::proof]' in line:
+                          flag = True
+                      m = re.search(r'\bfn\s+(\w+)', line)
+                      if flag and m:
+                          names.append(m.group(1))
+                          flag = False
+          names = sorted(set(names))
+          if not names:
+              sys.exit(
+                  "plan: no #[kani::proof] harnesses found in "
+                  + " ".join(harness_dirs)
+                  + " -- grep is broken or harness-dirs is wrong, refusing to emit an empty matrix"
+              )
+          skipped = [n for n in names if n in skip]
+          unknown_skips = [s for s in skip if s not in names]
+          if unknown_skips:
+              sys.exit(f"plan: SKIP lists harnesses that do not exist: {unknown_skips} -- prune the SKIP table")
+          run = [n for n in names if n not in skip]
+          if not run:
+              sys.exit("plan: every harness is skipped -- refusing to emit an empty matrix")
+          if len(run) > 256:
+              sys.exit(
+                  f"plan: {len(run)} runnable harnesses exceed GitHub's 256-job matrix limit"
+                  " -- split the crate set across multiple workflow calls"
+              )
+          for n in skipped:
+              print(f"SKIPPED (recorded, not verified): {n} -- {skip[n]}")
+          # ONE harness per shard: see the workflow header comment.
+          shards = [[n] for n in run]
+          matrix = {"shard": [" ".join(s) for s in shards]}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f"matrix={json.dumps(matrix)}\n")
+              out.write(f"harness-count={len(run)}\n")
+          print(f"{len(run)} harnesses in {len(shards)} singleton shards ({len(skipped)} skipped-with-reason):")
+          for s in shards:
+              print("  " + " ".join(s))
+          EOF
+
+  verify:
+    name: Kani shard (${{ inputs.package }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.checkout-path }}
+          submodules: ${{ inputs.submodules && 'recursive' || 'false' }}
+
+      - name: Checkout sibling dependency
+        if: inputs.extra-checkout-repository != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.extra-checkout-repository }}
+          path: ${{ inputs.extra-checkout-path }}
+          fetch-depth: 1
+
+      - name: Install Rust toolchain
+        if: inputs.rust-toolchain != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+
+      # Cache BEFORE install: the key carries the Kani version + the
+      # caller's lockfile, so a hit makes `cargo install` a no-op and
+      # `cargo kani setup` a no-op (synthos's lockfile-cache semantic,
+      # extended to the ~1.3 GB toolchain in ~/.kani).
+      - name: Cache cargo home and Kani toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.kani/
+          key: ${{ runner.os }}-kani-${{ inputs.kani-version }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Cache target directory
+        if: inputs.cache-target
+        uses: actions/cache@v4
+        with:
+          path: ${{ inputs.checkout-path }}/target/
+          key: ${{ runner.os }}-kani-target-${{ inputs.kani-version }}-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-kani-target-${{ inputs.kani-version }}-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-kani-target-${{ inputs.kani-version }}-
+
+      - name: Install Kani
+        run: cargo install --version ${{ inputs.kani-version }} --locked kani-verifier && cargo kani setup
+
+      - name: Verify shard
+        working-directory: ${{ inputs.checkout-path }}
+        run: |
+          ARGS=""
+          for h in ${{ matrix.shard }}; do ARGS="$ARGS --harness $h"; done
+          echo "shard: $ARGS"
+          cargo kani --package ${{ inputs.package }} ${{ inputs.kani-args }} $ARGS
+        # --harness is substring-matched against the fully qualified name;
+        # a name that is a prefix of another may pull it into this shard too
+        # (duplicated work, never a skip). Coverage is guaranteed by the
+        # plan job: every #[kani::proof] fn under harness-dirs is in exactly
+        # one shard string.
