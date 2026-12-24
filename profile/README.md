@@ -7,8 +7,9 @@
 We build an AI stack the way systems software should be built:
 
 ```
-agents             navra    — secure MCP gateway, IFC-enforced
+agents             noren    — secure MCP gateway, IFC-enforced
 serving            tempura  — bit-replayable LLM inference engine
+harness            konro    — the hearth: wave orchestration, personas, leases
 training           dashi    — bit-reproducible training rig
 GPU toolchain      cuda-oxide → the Nova play (open Rust GPU stack)
 device drivers     zeolite (Intel NPU) / nova (NVIDIA)
@@ -25,7 +26,8 @@ OS. Every observation is a fact about the artifact, not the run.
 | [tempura](https://github.com/smgglrs-ai/tempura) | LLM inference engine + server — the verified-native llama.cpp / vllm alternative |
 | [dashi](https://github.com/smgglrs-ai/dashi) | deterministic training rig for interpretability research |
 | [zeolite](https://github.com/smgglrs-ai/zeolite) | Intel NPU stack — byte-identical Rust compiler + Level Zero driver |
-| [navra](https://github.com/smgglrs-ai/navra) | secure agentic AI framework — gateway, agent SDK, flow engine |
+| [noren](https://github.com/smgglrs-ai/noren) | secure agentic AI framework — gateway, agent SDK, flow engine |
+| [konro](https://github.com/smgglrs-ai/konro) | the agent harness — wave orchestration, personas, the board bus |
 | [synthos](https://github.com/smgglrs-ai/synthos) | formally-verified microkernel OS — capabilities, IFC, verified drivers |
 | [org](https://github.com/smgglrs-ai/org) | roadmap, publications, lab docs — the institutional channel |
 
