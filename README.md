@@ -15,16 +15,21 @@ as private near-duplicates (source of truth: org issue
 Plus `deny.toml` at this repo's root: the shared default supply-chain
 policy (noren's policy with its repo-specific advisory exceptions removed).
 
-## STATUS: ADOPTION-PENDING — no consumer yet
+## STATUS: tlc.yml ADOPTED (tempura, green); the rest adoption-pending
 
-**These workflows are shape-validated but UNRUN.** An unrun workflow is a
-vacuous pass: until a consumer repo adopts one and a real run goes green
-(or honestly red), no coverage is claimed for any repo. Each workflow's
-fail-closed semantics were dry-run against the reference repos' source
-trees (see the validation section below), but the first GitHub-hosted
-execution happens at adoption. **Adoption is a separate, per-repo step**
-(each repo's `.github/workflows/` swaps its private copy for a `uses:`
-call); this issue stays open until consumers adopt.
+**Consumer map** (evidence thread: [smgglrs-ai/org#5](https://github.com/smgglrs-ai/org/issues/5)):
+
+| Workflow | Consumer | State |
+|---|---|---|
+| `tlc.yml` | tempura | **WIRED 2026-12-25** — first CI run green (tempura run 51845649977: `Checked 4 specs, 0 failures`; BatchScheduler 8,030,622 generated / 274,614 distinct in 14.5 min on the 2-core runner, counts identical to the laptop pre-check). dashi: reviewed diff posted on org #5, landing pending the repo-dashi lease. synthos: candidate to unify on the shared workflow (its in-repo TLC still runs; the shared one is strictly tighter — its silently-skipped variant cfgs would hard-fail and need declaring). |
+| `kani-matrix.yml` | none yet | rung A on org #5 — tempura kani.yml refactor; note kernels is 272 harnesses today, above GitHub's 256-matrix limit. |
+| `zola-pages.yml` | none yet | rung B on org #5 — the tempura/zeolite/dashi `pages.yml` triplicate. |
+| `cargo-deny.yml` | none yet | rung C on org #5 — noren keeps its in-tree config; the other four take the shared default. |
+
+**An unrun workflow remains a vacuous pass**: coverage is claimed only for
+wired consumers with an observed run. Each workflow's fail-closed semantics
+were dry-run against the reference repos' source trees (validation section
+below); `tlc.yml` has additionally now executed green on a GitHub runner.
 
 ## Versioning
 
