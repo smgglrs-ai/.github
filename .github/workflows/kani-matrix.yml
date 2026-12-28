@@ -233,11 +233,23 @@ jobs:
       # caller's lockfile, so a hit makes `cargo install` a no-op and
       # `cargo kani setup` a no-op (synthos's lockfile-cache semantic,
       # extended to the ~1.3 GB toolchain in ~/.kani).
+      #
+      # v2 fix (2026-12-28, org #7's collectives flip): the cache MUST
+      # include the cargo install MANIFEST (~/.cargo/.crates.toml +
+      # .crates2.json) — without it a restored cache carries
+      # ~/.cargo/bin/cargo-kani but no record of the installation, so a
+      # shard's `cargo install` tries to reinstall and dies with "binary
+      # `cargo-kani` already exists in destination" (observed twice on
+      # smgglrs-ai/collectives run 52383792760). The install step below
+      # additionally guards on the installed version, so a stale or
+      # partial cache degrades to a fresh install instead of a collision.
       - name: Cache cargo home and Kani toolchain
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/bin/
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
@@ -255,7 +267,20 @@ jobs:
             ${{ runner.os }}-kani-target-${{ inputs.kani-version }}-
 
       - name: Install Kani
-        run: cargo install --version ${{ inputs.kani-version }} --locked kani-verifier && cargo kani setup
+        run: |
+          # v2: version-aware guard — a restored cache may carry
+          # cargo-kani with or without its install manifest; only install
+          # when the pinned version is not already present (a partial
+          # cache degrades to a fresh install, never the "already exists"
+          # collision that killed singleton shards before).
+          if command -v cargo-kani >/dev/null 2>&1 \
+             && cargo-kani --version 2>/dev/null | grep -q "${{ inputs.kani-version }}"; then
+            echo "kani-verifier ${{ inputs.kani-version }} present (cache); skipping install"
+          else
+            rm -f ~/.cargo/bin/cargo-kani ~/.cargo/bin/kani
+            cargo install --version ${{ inputs.kani-version }} --locked kani-verifier
+          fi
+          cargo kani setup
 
       - name: Verify shard
         working-directory: ${{ inputs.checkout-path }}
