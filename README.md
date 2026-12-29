@@ -15,7 +15,7 @@ as private near-duplicates (source of truth: org issue
 Plus `deny.toml` at this repo's root: the shared default supply-chain
 policy (noren's policy with its repo-specific advisory exceptions removed).
 
-## STATUS: tlc.yml + kani-matrix.yml + cargo-deny.yml adopted; zola-pages adoption-pending
+## STATUS: tlc.yml + kani-matrix.yml + cargo-deny.yml adopted; zola-pages has its first consumer
 
 **Consumer map** (evidence thread: [smgglrs-ai/org#5](https://github.com/smgglrs-ai/org/issues/5)):
 
@@ -23,8 +23,8 @@ policy (noren's policy with its repo-specific advisory exceptions removed).
 |---|---|---|
 | `tlc.yml` | tempura | **WIRED 2026-12-25** — first CI run green (tempura run 51845649977: `Checked 4 specs, 0 failures`; BatchScheduler 8,030,622 generated / 274,614 distinct in 14.5 min on the 2-core runner, counts identical to the laptop pre-check). dashi: reviewed diff posted on org #5, landing pending the repo-dashi lease. synthos: candidate to unify on the shared workflow (its in-repo TLC still runs; the shared one is strictly tighter — its silently-skipped variant cfgs would hard-fail and need declaring). |
 | `kani-matrix.yml` | collectives | **WIRED 2026-12-26** (`@v2` — the install-cache race fix pin; org #7's collectives flip; the 9 tp-ring harnesses + 3-entry SKIP table). |
-| `zola-pages.yml` | none yet | rung B on org #5 — the tempura/zeolite/dashi `pages.yml` triplicate. |
-| `cargo-deny.yml` | openai-wire | **WIRED 2026-12-29** (org #9 sweep; shared default, `@v3`). noren keeps its in-tree config; the remaining repos take the shared default as the sweep reaches them. |
+| `zola-pages.yml` | tempura | **WIRED 2026-12-29** (org #9 sweep's R9 rider) — first run green (tempura run 52624238320 on `e65fa46e`: the adidoks-submodule docs build + deploy through the shared workflow, semantics identical to the retired 38-line private copy). dashi/zeolite/org `pages.yml` + noren `deploy-site.yml` remain private. |
+| `cargo-deny.yml` | openai-wire, collectives, synthos, zeolite, model-hub | **WIRED** (org #9 sweep). tempura adopts the SAME four-section fail-closed check via an IN-TREE job (`.github/workflows/deny.yml`, first green run 52623578215) rather than the reusable call: the EmbarkStudios action's container mounts only the caller repo, and tempura's cuda-oxide deps are relative SIBLING path deps that escape the mount (org #10 D3/R2's queued git-dep conversion flips it to the reusable form). noren keeps its in-tree config; konro is the parallel epic's. |
 
 **An unrun workflow remains a vacuous pass**: coverage is claimed only for
 wired consumers with an observed run. Each workflow's fail-closed semantics
