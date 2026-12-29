@@ -15,16 +15,16 @@ as private near-duplicates (source of truth: org issue
 Plus `deny.toml` at this repo's root: the shared default supply-chain
 policy (noren's policy with its repo-specific advisory exceptions removed).
 
-## STATUS: tlc.yml ADOPTED (tempura, green); the rest adoption-pending
+## STATUS: tlc.yml + kani-matrix.yml + cargo-deny.yml adopted; zola-pages adoption-pending
 
 **Consumer map** (evidence thread: [smgglrs-ai/org#5](https://github.com/smgglrs-ai/org/issues/5)):
 
 | Workflow | Consumer | State |
 |---|---|---|
 | `tlc.yml` | tempura | **WIRED 2026-12-25** — first CI run green (tempura run 51845649977: `Checked 4 specs, 0 failures`; BatchScheduler 8,030,622 generated / 274,614 distinct in 14.5 min on the 2-core runner, counts identical to the laptop pre-check). dashi: reviewed diff posted on org #5, landing pending the repo-dashi lease. synthos: candidate to unify on the shared workflow (its in-repo TLC still runs; the shared one is strictly tighter — its silently-skipped variant cfgs would hard-fail and need declaring). |
-| `kani-matrix.yml` | none yet | rung A on org #5 — tempura kani.yml refactor; note kernels is 272 harnesses today, above GitHub's 256-matrix limit. |
+| `kani-matrix.yml` | collectives | **WIRED 2026-12-26** (`@v2` — the install-cache race fix pin; org #7's collectives flip; the 9 tp-ring harnesses + 3-entry SKIP table). |
 | `zola-pages.yml` | none yet | rung B on org #5 — the tempura/zeolite/dashi `pages.yml` triplicate. |
-| `cargo-deny.yml` | none yet | rung C on org #5 — noren keeps its in-tree config; the other four take the shared default. |
+| `cargo-deny.yml` | openai-wire | **WIRED 2026-12-29** (org #9 sweep; shared default, `@v3`). noren keeps its in-tree config; the remaining repos take the shared default as the sweep reaches them. |
 
 **An unrun workflow remains a vacuous pass**: coverage is claimed only for
 wired consumers with an observed run. Each workflow's fail-closed semantics
@@ -33,17 +33,23 @@ below); `tlc.yml` has additionally now executed green on a GitHub runner.
 
 ## Versioning
 
-Callers reference this repo by ref. Two options:
+Callers reference this repo by ref. The tags:
 
-- `@v1` — moving tag, tracks this repo's mainline (new harness
-  mechanisms arrive automatically).
+- `@v1`, `@v2`, `@v3` — plain git tags, one per caller-visible change
+  (`v2`: the kani-matrix parallel-shard install-cache race fix; `v3`:
+  the cargo-deny `policy-ref` fix — see below). Callers pin the tag
+  they were wired against (collectives' kani call pins `@v2`) and bump
+  deliberately.
 - `@<commit-sha>` — immutable, for callers that want reproducible CI.
 
-The shared-default `deny.toml` is checked out at `github.action_ref` — the
-SAME ref the caller referenced — so a SHA-pinned call is exactly
-reproducible. The `v1` tag lives at this repo's root as a plain git tag;
-re-tag it (fast-forward) when the workflow set changes in a
-caller-visible way.
+The shared-default `deny.toml` for cargo-deny callers is checked out at
+the `policy-ref` input (default: the tag the workflow revision ships
+in). `github.action_ref` does NOT expose the caller's pin from inside
+the callee — it is the ref of the *action a step executes* and is
+empty in `run:` steps (the `v2` bug, found by openai-wire's adoption
+run 52533473151) — so a caller wanting an exactly-reproducible policy
+passes the SAME SHA as both its `uses:` pin and `policy-ref`. When
+cutting a new tag, bump the `policy-ref` default in the same commit.
 
 ## kani-matrix.yml — the self-maintaining Kani matrix
 

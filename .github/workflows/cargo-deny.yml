@@ -9,8 +9,16 @@
 #     with tracked advisory exceptions copy the shared default and extend
 #     its ignore list in-tree), or
 #   - the SHARED DEFAULT (config input empty): deny.toml at this repo's
-#     root, checked out at the SAME REF the caller referenced (github.
-#     action_ref), so a SHA-pinned call is exactly reproducible.
+#     root, checked out at `policy-ref` (default: the tag this workflow
+#     revision ships in). A SHA-pinned call is exactly reproducible by
+#     passing the SAME SHA as both the `uses:` pin and `policy-ref`.
+#
+#     (The v2 action_ref bug, found by openai-wire's adoption run
+#     52533473151: `github.action_ref` is the ref of the ACTION a step
+#     executes -- actions/checkout@v4 -> "v4" -- and is EMPTY in `run:`
+#     steps; GitHub docs forbid it there. It is NOT the caller's pin of
+#     THIS reusable workflow, and no context property exposes that pin
+#     from inside a callee. Hence the explicit input.)
 #
 # FAIL-CLOSED contract:
 #   - an explicit config input that does not exist -> hard fail
@@ -22,8 +30,13 @@
 # Adoption (caller repo .github/workflows/deny.yml):
 #   jobs:
 #     deny:
-#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v1
+#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v3
 #       # optional: config: deny.toml  (your own policy file)
+#       # optional: policy-ref: v3  (default; pass a SHA pinned in `uses:`
+#       #           for an exactly-reproducible policy checkout)
+#
+# Tag convention: when cutting a new tag, bump the `policy-ref` default in
+# the same commit -- the default always names the tag it ships in.
 
 name: cargo-deny Supply-Chain Gate
 
@@ -50,6 +63,11 @@ on:
         required: false
         type: string
         default: "./Cargo.toml"
+      policy-ref:
+        description: "Ref of THIS repository to check the shared default deny.toml out at (only used when `config` is empty). Default: the tag this workflow revision ships in. For an exactly-reproducible SHA-pinned call, pass the same SHA as your `uses:` pin."
+        required: false
+        type: string
+        default: "v3"
 
 jobs:
   deny:
@@ -73,7 +91,7 @@ jobs:
             echo "using caller config: $CFG"
           else
             echo "path=${{ github.workspace }}/dotgithub/deny.toml" >> "$GITHUB_OUTPUT"
-            echo "using shared default policy (smgglrs-ai/.github@${{ github.action_ref || 'default branch' }})"
+            echo "using shared default policy (smgglrs-ai/.github@${{ inputs.policy-ref }})"
           fi
 
       - name: Checkout shared default policy
@@ -81,7 +99,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: smgglrs-ai/.github
-          ref: ${{ github.action_ref }}
+          ref: ${{ inputs.policy-ref }}
           path: dotgithub
           fetch-depth: 1
 
