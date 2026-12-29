@@ -43,10 +43,12 @@
 # Adoption (caller repo .github/workflows/deny.yml):
 #   jobs:
 #     deny:
-#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v4
+#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v5
 #       # optional: config: deny.toml  (your own policy file)
-#       # optional: policy-ref: v4  (default; pass a SHA pinned in `uses:`
+#       # optional: policy-ref: v5  (default; pass a SHA pinned in `uses:`
 #       #           for an exactly-reproducible policy checkout)
+#       # optional: submodules: recursive  (when the graph resolves through
+#       #           submodules — synthos third_party/verus class)
 #
 # Tag convention: when cutting a new tag, bump the `policy-ref` default in
 # the same commit -- the default always names the tag it ships in.
@@ -80,7 +82,12 @@ on:
         description: "Ref of THIS repository to check the shared default deny.toml out at (only used when `config` is empty). Default: the tag this workflow revision ships in. For an exactly-reproducible SHA-pinned call, pass the same SHA as your `uses:` pin."
         required: false
         type: string
-        default: "v4"
+        default: "v5"
+      submodules:
+        description: "Passed to the caller checkout's `submodules` input ('false' | 'recursive' | true). Use 'recursive' when the caller's dependency graph resolves through submodules (synthos's third_party/verus class) — cargo metadata cannot resolve path deps into an absent submodule."
+        required: false
+        type: string
+        default: "false"
 
 jobs:
   deny:
@@ -90,6 +97,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The caller repo's graph must resolve for cargo metadata; path
+          # deps into submodules need the submodule present (the v5
+          # lesson from synthos's adoption: third_party/verus).
+          submodules: ${{ inputs.submodules }}
 
       - name: Checkout shared default policy
         if: inputs.config == ''

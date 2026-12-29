@@ -35,10 +35,12 @@ below); `tlc.yml` has additionally now executed green on a GitHub runner.
 
 Callers reference this repo by ref. The tags:
 
-- `@v1` … `@v4` — plain git tags, one per caller-visible change
+- `@v1` … `@v5` — plain git tags, one per caller-visible change
   (`v2`: the kani-matrix parallel-shard install-cache race fix; `v3`:
   the cargo-deny `policy-ref` fix — see below; `v4`: the cargo-deny
-  container-relative config path fix — see below). Callers pin the tag
+  container-relative config path fix — see below; `v5`: the cargo-deny
+  `submodules` input — caller graphs resolving through submodules need
+  the submodule present for cargo metadata). Callers pin the tag
   they were wired against (collectives' kani call pins `@v2`) and bump
   deliberately.
 - `@<commit-sha>` — immutable, for callers that want reproducible CI.
