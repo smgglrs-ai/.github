@@ -20,8 +20,21 @@
 #     THIS reusable workflow, and no context property exposes that pin
 #     from inside a callee. Hence the explicit input.)
 #
+#     (The v3 container-path bug, same adoption run, second red
+#     52534113893: the config was passed to cargo-deny as a runner-side
+#     ABSOLUTE path, which does not exist inside the action's Docker
+#     container -- the workspace is mounted at /github/workspace -- and
+#     cargo-deny 0.21 SILENTLY falls back to its empty-default config
+#     on a missing --config path, turning the path bug into 52 spurious
+#     license rejections instead of a clean config-not-found error. v4
+#     keeps the path workspace-RELATIVE and hard-fails in the resolve
+#     step if the policy file is absent: a silently-defaulted policy is
+#     a vacuous pass.)
+#
 # FAIL-CLOSED contract:
 #   - an explicit config input that does not exist -> hard fail
+#   - a shared-default checkout that did not produce its
+#     deny.toml                    -> hard fail (resolve step)
 #   - any advisory/ban/license/source violation    -> cargo-deny exits
 #     nonzero -> job fails. There is no soft mode: the shared default
 #     ships an EMPTY advisory ignore list (no vulnerability may be
@@ -30,9 +43,9 @@
 # Adoption (caller repo .github/workflows/deny.yml):
 #   jobs:
 #     deny:
-#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v3
+#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v4
 #       # optional: config: deny.toml  (your own policy file)
-#       # optional: policy-ref: v3  (default; pass a SHA pinned in `uses:`
+#       # optional: policy-ref: v4  (default; pass a SHA pinned in `uses:`
 #       #           for an exactly-reproducible policy checkout)
 #
 # Tag convention: when cutting a new tag, bump the `policy-ref` default in
@@ -67,7 +80,7 @@ on:
         description: "Ref of THIS repository to check the shared default deny.toml out at (only used when `config` is empty). Default: the tag this workflow revision ships in. For an exactly-reproducible SHA-pinned call, pass the same SHA as your `uses:` pin."
         required: false
         type: string
-        default: "v3"
+        default: "v4"
 
 jobs:
   deny:
@@ -78,22 +91,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Resolve deny config (caller override vs shared default)
-        id: config
-        run: |
-          if [ -n "${{ inputs.config }}" ]; then
-            CFG="${{ inputs.config }}"
-            if [ ! -f "$CFG" ]; then
-              echo "::error::config input '$CFG' does not exist in the caller repo"
-              exit 1
-            fi
-            echo "path=$CFG" >> "$GITHUB_OUTPUT"
-            echo "using caller config: $CFG"
-          else
-            echo "path=${{ github.workspace }}/dotgithub/deny.toml" >> "$GITHUB_OUTPUT"
-            echo "using shared default policy (smgglrs-ai/.github@${{ inputs.policy-ref }})"
-          fi
-
       - name: Checkout shared default policy
         if: inputs.config == ''
         uses: actions/checkout@v4
@@ -102,6 +99,31 @@ jobs:
           ref: ${{ inputs.policy-ref }}
           path: dotgithub
           fetch-depth: 1
+
+      - name: Resolve deny config (caller override vs shared default)
+        id: config
+        run: |
+          if [ -n "${{ inputs.config }}" ]; then
+            CFG="${{ inputs.config }}"
+          else
+            CFG="dotgithub/deny.toml"
+          fi
+          # PATH CONTRACT: cargo-deny runs inside the action's Docker
+          # container, where the runner workspace is mounted at
+          # /github/workspace (its cwd) -- runner-side absolute paths
+          # (${{ github.workspace }}/...) do NOT exist there, and
+          # cargo-deny 0.21 SILENTLY FALLS BACK TO ITS DEFAULT CONFIG on
+          # a missing --config path (verified: a nonexistent path yields
+          # the empty-default allowlist and 52 spurious license
+          # rejections instead of an error). So the path MUST stay
+          # workspace-RELATIVE, and we hard-fail here if the file is
+          # absent -- a silently-defaulted policy is a vacuous pass.
+          if [ ! -f "$CFG" ]; then
+            echo "::error::deny config '$CFG' not found in the workspace (shared default checkout failed or caller config path is wrong)"
+            exit 1
+          fi
+          echo "path=$CFG" >> "$GITHUB_OUTPUT"
+          echo "using $([ -n "${{ inputs.config }}" ] && echo caller || echo shared-default) config: $CFG (policy ref: ${{ inputs.policy-ref }})"
 
       - name: Check advisories, bans, licenses, sources
         # Pinned to release v2.1.2 by commit SHA (noren's pin). All four

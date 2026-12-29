@@ -35,9 +35,10 @@ below); `tlc.yml` has additionally now executed green on a GitHub runner.
 
 Callers reference this repo by ref. The tags:
 
-- `@v1`, `@v2`, `@v3` — plain git tags, one per caller-visible change
+- `@v1` … `@v4` — plain git tags, one per caller-visible change
   (`v2`: the kani-matrix parallel-shard install-cache race fix; `v3`:
-  the cargo-deny `policy-ref` fix — see below). Callers pin the tag
+  the cargo-deny `policy-ref` fix — see below; `v4`: the cargo-deny
+  container-relative config path fix — see below). Callers pin the tag
   they were wired against (collectives' kani call pins `@v2`) and bump
   deliberately.
 - `@<commit-sha>` — immutable, for callers that want reproducible CI.
@@ -46,10 +47,20 @@ The shared-default `deny.toml` for cargo-deny callers is checked out at
 the `policy-ref` input (default: the tag the workflow revision ships
 in). `github.action_ref` does NOT expose the caller's pin from inside
 the callee — it is the ref of the *action a step executes* and is
-empty in `run:` steps (the `v2` bug, found by openai-wire's adoption
+empty in `run:` steps (the `v3` bug, found by openai-wire's adoption
 run 52533473151) — so a caller wanting an exactly-reproducible policy
 passes the SAME SHA as both its `uses:` pin and `policy-ref`. When
 cutting a new tag, bump the `policy-ref` default in the same commit.
+
+Two more cargo-deny contract notes (both found by the same adoption
+run, second red 52534113893): the config path handed to the action
+MUST be workspace-RELATIVE — the action runs cargo-deny inside a
+Docker container where the runner workspace is mounted at
+`/github/workspace`, so runner-side absolute paths do not exist there;
+and cargo-deny 0.21 SILENTLY falls back to its empty-default config on
+a missing `--config` path (a fail-open quirk worth an upstream issue —
+owner-gated), so the workflow hard-fails in its resolve step if the
+policy file is absent rather than trusting cargo-deny to notice.
 
 ## kani-matrix.yml — the self-maintaining Kani matrix
 
