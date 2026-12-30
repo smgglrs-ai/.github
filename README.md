@@ -35,14 +35,16 @@ below); `tlc.yml` has additionally now executed green on a GitHub runner.
 
 Callers reference this repo by ref. The tags:
 
-- `@v1` … `@v5` — plain git tags, one per caller-visible change
+- `@v1` … `@v6` — plain git tags, one per caller-visible change
   (`v2`: the kani-matrix parallel-shard install-cache race fix; `v3`:
   the cargo-deny `policy-ref` fix — see below; `v4`: the cargo-deny
   container-relative config path fix — see below; `v5`: the cargo-deny
   `submodules` input — caller graphs resolving through submodules need
-  the submodule present for cargo metadata). Callers pin the tag
-  they were wired against (collectives' kani call pins `@v2`) and bump
-  deliberately.
+  the submodule present for cargo metadata; `v6`: the cargo-deny
+  `rust-version` input — the container's toolchain floor raised to the
+  org's 1.101.0, clearing org #10 R2's recorded MSRV blocker — see
+  below). Callers pin the tag they were wired against (collectives'
+  kani call pins `@v2`) and bump deliberately.
 - `@<commit-sha>` — immutable, for callers that want reproducible CI.
 
 The shared-default `deny.toml` for cargo-deny callers is checked out at
@@ -233,7 +235,9 @@ noren's `deny` job generalized: the EmbarkStudios action pinned by
 commit SHA (`70f8153…` = v2.1.2), checking advisories, bans, licenses and
 sources. Inputs: `command` (default noren's `check advisories bans
 licenses sources`), `config`, `arguments` (default `--all-features`),
-`manifest-path`.
+`manifest-path`, `submodules` (default `false`; synthos passes
+`recursive`), `policy-ref` (default: the tag this workflow revision
+ships in), `rust-version` (default `1.101.0` — see the toolchain note).
 
 **Config resolution:** an explicit `config` input (caller-repo path) is
 validated to exist and used; an empty `config` checks out this repo's
@@ -242,6 +246,25 @@ ships an **empty advisory ignore list** — no vulnerability may be ignored
 globally. A repo needing tracked unmaintained-crate exceptions (noren
 today) copies the default in-tree, extends `ignore` with one commented
 entry per advisory, and passes `config: deny.toml`.
+
+**Toolchain floor (v6):** the action's Docker image is built
+`FROM rust:1.85.0-alpine3.20` in *every* release (v2.1.2 through v2.1.5
+and current main — bumping the action SHA buys a newer cargo-deny,
+never a newer rustc), and an UNPINNED caller's cargo metadata resolves
+under that rustc. A dep with `rust-version >= 1.98` (model-hub)
+hard-fails the resolve — tempura's in-tree gate hit exactly this
+(org #10 R2, issuecomment-8219684112). The workflow's `rust-version`
+input (default `1.101.0`, the org floor — the owner's 2026-12-30 "most
+recent stable" ruling, org #9) forwards to the action's own
+`rust-version` input, which runs `rustup default` inside the container
+before cargo-deny; the floor is evidenced installable there (openai-wire
+run 52705915782 installs 1.101.0 musl and goes green). A caller repo's
+`rust-toolchain.toml` OVERRIDES the floor for the workspace resolve (the
+entrypoint's unconditional `rustup show || rustup toolchain install`
+installs the repo's pin — same run): the floor covers the unpinned
+class; a caller pinning below a dep's MSRV fails on its own pin and
+owns the fix. Pass `rust-version: ''` to opt into the raw container
+toolchain (1.85.0 — the blocker class).
 
 ```yaml
 # noren-shaped caller (keeps its in-tree exceptions):

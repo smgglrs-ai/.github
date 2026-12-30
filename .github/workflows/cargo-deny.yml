@@ -31,6 +31,27 @@
 #     step if the policy file is absent: a silently-defaulted policy is
 #     a vacuous pass.)
 #
+#     (The v6 toolchain-floor fix, org #10 R2's recorded blocker: the
+#     action's Docker image is built FROM rust:1.85.0-alpine3.20 in
+#     EVERY release -- v2.1.2 through v2.1.5 and current main all carry
+#     the same base, so bumping the action SHA buys a newer cargo-deny,
+#     NEVER a newer rustc. An UNPINNED caller therefore resolves cargo
+#     metadata under rustc 1.85.0, and a dep with rust-version >= 1.98
+#     (model-hub) hard-fails the resolve; tempura's in-tree gate hit
+#     exactly this (org #10, issuecomment-8219684112). The action's own
+#     `rust-version` input runs `rustup default <version>` inside the
+#     container BEFORE cargo-deny, so this workflow passes the org's
+#     toolchain floor -- 1.101.0, the owner's 2026-12-30 "most recent
+#     stable" ruling (org #9), evidenced installable in the container:
+#     openai-wire run 52705915782. PRECEDENCE: a caller repo's
+#     rust-toolchain.toml OVERRIDES this input for the workspace
+#     resolve -- the entrypoint's unconditional `rustup show || rustup
+#     toolchain install` in /github/workspace installs and activates
+#     the repo's own pin (same run: the override file wins over the
+#     container base). The floor covers the UNPINNED class; a caller
+#     whose pin sits below a dep's MSRV fails on its own pin -- that
+#     caller's toolchain round to fix, not this workflow's.)
+#
 # FAIL-CLOSED contract:
 #   - an explicit config input that does not exist -> hard fail
 #   - a shared-default checkout that did not produce its
@@ -39,16 +60,23 @@
 #     nonzero -> job fails. There is no soft mode: the shared default
 #     ships an EMPTY advisory ignore list (no vulnerability may be
 #     ignored; exceptions are per-repo, deliberate, in-tree decisions).
+#   - a toolchain below a dep's rust-version floor  -> cargo metadata
+#     fails -> cargo-deny exits nonzero -> job fails. The default
+#     rust-version input (the org floor) exists to prevent exactly this
+#     for unpinned callers.
 #
 # Adoption (caller repo .github/workflows/deny.yml):
 #   jobs:
 #     deny:
-#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v5
+#       uses: smgglrs-ai/.github/.github/workflows/cargo-deny.yml@v6
 #       # optional: config: deny.toml  (your own policy file)
-#       # optional: policy-ref: v5  (default; pass a SHA pinned in `uses:`
+#       # optional: policy-ref: v6  (default; pass a SHA pinned in `uses:`
 #       #           for an exactly-reproducible policy checkout)
 #       # optional: submodules: recursive  (when the graph resolves through
 #       #           submodules — synthos third_party/verus class)
+#       # optional: rust-version: 1.101.0  (default, the org floor; empty
+#       #           = the action container's own toolchain, 1.85.0 — the
+#       #           org #10 R2 blocker class)
 #
 # Tag convention: when cutting a new tag, bump the `policy-ref` default in
 # the same commit -- the default always names the tag it ships in.
@@ -82,12 +110,17 @@ on:
         description: "Ref of THIS repository to check the shared default deny.toml out at (only used when `config` is empty). Default: the tag this workflow revision ships in. For an exactly-reproducible SHA-pinned call, pass the same SHA as your `uses:` pin."
         required: false
         type: string
-        default: "v5"
+        default: "v6"
       submodules:
         description: "Passed to the caller checkout's `submodules` input ('false' | 'recursive' | true). Use 'recursive' when the caller's dependency graph resolves through submodules (synthos's third_party/verus class) — cargo metadata cannot resolve path deps into an absent submodule."
         required: false
         type: string
         default: "false"
+      rust-version:
+        description: "Rust toolchain the container resolves cargo metadata under: forwarded to the action's `rust-version` input, which runs `rustup default <version>` inside the container BEFORE cargo-deny. The action's Docker base is rust:1.85.0-alpine in EVERY release (v2.1.2..v2.1.5), so this input is what lifts the effective toolchain. Default: the org floor 1.101.0 (owner ruling 2026-12-30, org #9 — clears org #10 R2's recorded model-hub rust-version 1.98 MSRV blocker). A caller repo's rust-toolchain.toml OVERRIDES this for the workspace resolve (the entrypoint installs it); empty string = the raw container toolchain (1.85.0)."
+        required: false
+        type: string
+        default: "1.101.0"
 
 jobs:
   deny:
@@ -141,9 +174,17 @@ jobs:
         # Pinned to release v2.1.2 by commit SHA (noren's pin). All four
         # sections of the deny config are checked: advisories (tracked,
         # commented ignores are the sole exceptions), bans, licenses,
-        # sources.
+        # sources. Every release of this action ships the same
+        # rust:1.85.0-alpine Docker base (checked v2.1.2..v2.1.5 + main),
+        # so bumping the SHA buys a newer cargo-deny, NEVER a newer
+        # rustc — the container toolchain comes from the `rust-version`
+        # input below (the v6 fix). cargo-deny stays 0.21.0 deliberately:
+        # the shared policy and the fail-closed resolve step are
+        # CI-proven against it; this round changes the toolchain floor
+        # only.
         uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9 # v2.1.2
         with:
           command: ${{ inputs.command }}
           arguments: ${{ inputs.arguments }} --config ${{ steps.config.outputs.path }}
           manifest-path: ${{ inputs.manifest-path }}
+          rust-version: ${{ inputs.rust-version }}
