@@ -1,0 +1,49 @@
+#!/bin/bash
+#
+# Commit gate for smgglrs-ai/.github — org practice 22 (the owner's
+# 2027-01-01 tool-gating ruling, landed at smgglrs-ai/org `@e8b7581`):
+# every repo's fmt/clippy/actionlint-class set gates COMMITS via a
+# tracked .githooks/ directory. This repo has no CI of its own — its
+# four workflows are reusable `workflow_call` shapes, never triggered
+# directly — so the gate set is its own surface: actionlint on staged
+# .github/workflows/*.yml.
+#
+# Setup (once per clone):
+#   git config core.hooksPath .githooks
+#
+# `--no-verify` is FORBIDDEN for agent commits (org practice 22). If
+# this gate blocks a commit, fix the finding it reports — never bypass.
+#
+# Fails CLOSED: if actionlint is missing, the commit is blocked with
+# the install one-liner printed below.
+set -euo pipefail
+
+if ! command -v actionlint >/dev/null 2>&1; then
+    cat >&2 <<'EOF'
+pre-commit gate FAILED: actionlint is not installed -- commit blocked (fail closed).
+Install it:
+
+  curl -sL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz | tar xz -C ~/.local/bin actionlint
+EOF
+    exit 1
+fi
+
+# Gate only staged workflow files: Added/Copied/Modified/Renamed under
+# .github/workflows/ (deletions have nothing to lint). A failing git
+# diff aborts the hook itself (set -e) — the gate cannot pass vacuously.
+staged=$(git diff --cached --name-only --diff-filter=ACMR \
+    -- '.github/workflows/*.yml' '.github/workflows/*.yaml')
+if [ -z "$staged" ]; then
+    exit 0
+fi
+mapfile -t files <<<"$staged"
+
+if ! out=$(actionlint "${files[@]}" 2>&1); then
+    echo "pre-commit gate FAILED: actionlint" >&2
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" >&2
+    fi
+    exit 1
+fi
+
+echo "pre-commit gate PASSED: actionlint (${#files[@]} staged workflow file(s))"
